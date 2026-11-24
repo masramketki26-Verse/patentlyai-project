@@ -19,8 +19,8 @@ def create_app():
     db.init_app(app)
 
     with app.app_context():
-        from .routes import api
-        app.register_blueprint(api)
+        from .routes import api_bp
+        app.register_blueprint(api_bp)
         from . import models
         db.create_all()
 
