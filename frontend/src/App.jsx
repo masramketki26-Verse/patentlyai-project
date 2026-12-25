@@ -149,6 +149,32 @@ export default function App() {
   const [isSearchingPapers, setIsSearchingPapers] = useState(false);
   const [selectedAbstractPaper, setSelectedAbstractPaper] = useState(null);
 
+  const [summaries, setSummaries] = useState({});
+  const [summarizingId, setSummarizingId] = useState(null);
+
+  const handleSummarizePaper = async (paper) => {
+    setSummarizingId(paper.id);
+    try {
+      const res = await fetch(`${API_BASE}/summarize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: paper.title,
+          text: paper.abstract,
+          num_sentences: 2
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setSummaries((prev) => ({ ...prev, [paper.id]: data }));
+      }
+    } catch (err) {
+      console.error("Summary error:", err);
+    } finally {
+      setSummarizingId(null);
+    }
+  };
+
   const [papers, setPapers] = useState([
     {
       id: 'p-2026',
@@ -901,12 +927,48 @@ export default function App() {
                 </div>
                 <p className="text-xs text-slate-200 leading-relaxed">{selectedAbstractPaper.abstract}</p>
               </div>
+
+              {summaries[selectedAbstractPaper.id] && (
+                <div className="p-4 rounded-xl bg-slate-900/80 border border-indigo-500/30 space-y-2">
+                  <p className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">
+                    Research Summary
+                  </p>
+                  <p className="text-sm text-slate-200 leading-relaxed">
+                    {summaries[selectedAbstractPaper.id].summary}
+                  </p>
+                  {summaries[selectedAbstractPaper.id].keywords?.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {summaries[selectedAbstractPaper.id].keywords.map((kw, i) => (
+                        <span
+                          key={i}
+                          className="px-2 py-0.5 text-[11px] rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20"
+                        >
+                          {kw}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex items-center justify-between pt-2">
                 <span className="text-xs text-slate-400">Citations: <strong className="text-white">{selectedAbstractPaper.citations}</strong></span>
                 <div className="flex items-center gap-2">
-                  <a href={`https://scholar.google.com/scholar?q=${encodeURIComponent(selectedAbstractPaper.title)}`} target="_blank" rel="noopener noreferrer" className="px-4 py-2 rounded-xl text-xs font-medium bg-cyan-600 text-white flex items-center gap-1.5">
+                  <a
+                    href={`https://scholar.google.com/scholar?q=${encodeURIComponent(selectedAbstractPaper.title)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 rounded-xl text-xs font-medium bg-cyan-600 text-white flex items-center gap-1.5"
+                  >
                     Open Full Paper <ExternalLink className="w-3.5 h-3.5" />
                   </a>
+                  <button
+                    onClick={() => handleSummarizePaper(selectedAbstractPaper)}
+                    disabled={summarizingId === selectedAbstractPaper.id}
+                    className="px-4 py-2 rounded-xl bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 text-xs font-medium hover:bg-indigo-600/30 transition"
+                  >
+                    {summarizingId === selectedAbstractPaper.id ? "Summarizing..." : "AI Summary"}
+                  </button>
                   <button onClick={() => setSelectedAbstractPaper(null)} className="px-4 py-2 rounded-xl text-xs bg-slate-800 text-slate-200">Close</button>
                 </div>
               </div>

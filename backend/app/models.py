@@ -19,6 +19,7 @@ class User(db.Model):
         return check_password_hash(self.password_hash, password)
 
 class SearchHistory(db.Model):
+    
     __tablename__ = 'search_history'
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)

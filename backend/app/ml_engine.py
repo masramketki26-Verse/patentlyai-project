@@ -1,7 +1,7 @@
 import re
 import numpy as np
 
-# Multi-domain prior-art database
+# Multi-domain prior-art database (Keep/expand your existing entries here)
 PATENT_CORPUS = [
     # 1. NLP, Semantic Search & Transformers
     {
@@ -72,7 +72,6 @@ PATENT_CORPUS = [
     }
 ]
 
-# Comprehensive multi-year research paper dataset
 RESEARCH_PAPERS = [
     {
         "id": "p-2026-1",
@@ -139,56 +138,115 @@ RESEARCH_PAPERS = [
     }
 ]
 
+STOP_WORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "into", "using",
+    "based", "system", "method", "methods", "platform", "analysis", "data",
+    "model", "models", "framework", "approach", "study", "paper", "present"
+}
+
+# Lazy-load optional semantic model once for speed
+_EMBED_MODEL = None
+_EMBED_AVAILABLE = None
+
+
+def _get_embedding_model():
+    global _EMBED_MODEL, _EMBED_AVAILABLE
+    if _EMBED_AVAILABLE is False:
+        return None
+    if _EMBED_MODEL is not None:
+        return _EMBED_MODEL
+    try:
+        from sentence_transformers import SentenceTransformer
+        _EMBED_MODEL = SentenceTransformer("all-MiniLM-L6-v2")
+        _EMBED_AVAILABLE = True
+        return _EMBED_MODEL
+    except Exception:
+        _EMBED_AVAILABLE = False
+        return None
+
 
 def extract_keywords(text):
-    """Utility to clean and split text into normalized tokens."""
+    """Clean and split text into normalized, meaningful tokens."""
     if not text:
         return []
-    return re.findall(r'[a-zA-Z]{3,}', text.lower())
+    tokens = re.findall(r'[a-zA-Z]{3,}', text.lower())
+    return [t for t in tokens if t not in STOP_WORDS]
 
 
-def compute_similarity(query_text, custom_corpus=None, top_k=4):
+def _hybrid_score(query_text, corpus_texts):
     """
-    Computes cosine similarity between query_text and patent corpus.
-    Uses TF-IDF representation with graceful fallback.
+    Returns an array of true similarity scores in [0.0, 1.0].
+    Uses 70% Semantic Embeddings + 30% TF-IDF when sentence-transformers is installed;
+    otherwise uses pure TF-IDF cosine similarity.
+    """
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+
+    # 1. Lexical TF-IDF score (catches exact terms & acronyms)
+    try:
+        vectorizer = TfidfVectorizer(
+            stop_words="english",
+            ngram_range=(1, 2),
+            sublinear_tf=True,
+            min_df=1
+        )
+        tfidf_matrix = vectorizer.fit_transform([query_text] + corpus_texts)
+        tfidf_scores = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:]).flatten()
+    except Exception:
+        q_tokens = set(extract_keywords(query_text))
+        tfidf_scores = np.array([
+            len(q_tokens & set(extract_keywords(t))) / max(1, len(q_tokens | set(extract_keywords(t))))
+            for t in corpus_texts
+        ])
+
+    # 2. Semantic Dense Embedding score (catches synonyms & meaning)
+    model = _get_embedding_model()
+    if model is not None:
+        try:
+            q_emb = model.encode([query_text], normalize_embeddings=True)
+            doc_embs = model.encode(corpus_texts, normalize_embeddings=True)
+            sem_scores = np.clip(np.dot(doc_embs, q_emb.T).flatten(), 0.0, 1.0)
+            return (0.7 * sem_scores) + (0.3 * tfidf_scores)
+        except Exception:
+            pass
+
+    return tfidf_scores
+
+
+def _confidence_label(score_pct):
+    if score_pct >= 65:
+        return "Very High"
+    elif score_pct >= 35:
+        return "Moderate"
+    elif score_pct >= 15:
+        return "Low"
+    return "Minimal"
+
+
+def compute_similarity(query_text, custom_corpus=None, top_k=5):
+    """
+    Computes true hybrid similarity between query_text and patent corpus.
     """
     if not query_text or not query_text.strip():
         return []
 
     corpus = custom_corpus if custom_corpus else PATENT_CORPUS
-    corpus_texts = [f"{p.get('title', '')} {p.get('abstract', '')}" for p in corpus]
+    # Weight titles higher than abstracts by repeating the title twice
+    corpus_texts = [
+        f"{p.get('title', '')} {p.get('title', '')} {p.get('abstract', '')}"
+        for p in corpus
+    ]
 
-    try:
-        from sklearn.feature_extraction.text import TfidfVectorizer
-        from sklearn.metrics.pairwise import cosine_similarity
-
-        vectorizer = TfidfVectorizer(stop_words='english', ngram_range=(1, 2), sublinear_tf=True)
-        tfidf_matrix = vectorizer.fit_transform([query_text] + corpus_texts)
-        raw_scores = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:]).flatten()
-
-    except Exception:
-        q_tokens = set(extract_keywords(query_text))
-        raw_scores = []
-        for text in corpus_texts:
-            doc_tokens = set(extract_keywords(text))
-            intersection = len(q_tokens & doc_tokens)
-            union = len(q_tokens | doc_tokens) or 1
-            raw_scores.append(intersection / union)
-        raw_scores = np.array(raw_scores)
-
+    raw_scores = _hybrid_score(query_text, corpus_texts)
     ranked_indices = np.argsort(raw_scores)[::-1]
+    q_tokens = set(extract_keywords(query_text))
+
     results = []
-
-    for rank, idx in enumerate(ranked_indices[:top_k]):
-        score_val = float(raw_scores[idx]) * 100
+    for idx in ranked_indices[:top_k]:
+        score_pct = round(float(raw_scores[idx]) * 100, 1)
         doc = corpus[idx]
-
-        if score_val > 0.1:
-            calibrated_score = round(min(96.2, max(48.0, score_val * 2.5 - (rank * 3.5))), 1)
-        else:
-            calibrated_score = round(max(15.0, 32.0 - (rank * 6.0)), 1)
-
-        confidence_level = "Very High" if calibrated_score >= 75 else ("Moderate" if calibrated_score >= 45 else "Low")
+        doc_tokens = set(extract_keywords(f"{doc.get('title', '')} {doc.get('abstract', '')}"))
+        matched_terms = sorted(list(q_tokens & doc_tokens))[:8]
 
         results.append({
             "id": doc.get("patent_id"),
@@ -197,9 +255,10 @@ def compute_similarity(query_text, custom_corpus=None, top_k=4):
             "abstract": doc.get("abstract"),
             "assignee": doc.get("assignee", "Unknown"),
             "filing_date": doc.get("filing_date", "2023-01-01"),
-            "score": calibrated_score,
-            "similarity": calibrated_score,
-            "confidence": confidence_level
+            "score": score_pct,
+            "similarity": score_pct,
+            "confidence": _confidence_label(score_pct),
+            "matched_terms": matched_terms
         })
 
     return results
@@ -207,33 +266,125 @@ def compute_similarity(query_text, custom_corpus=None, top_k=4):
 
 def search_academic_papers(query_text, from_year=2020, to_year=2026):
     """
-    Filters papers between from_year and to_year, ranking by query relevance.
+    Filters real papers between from_year and to_year, then ranks them
+    by actual semantic + TF-IDF relevance to query_text.
     """
     start_yr = int(from_year) if from_year else 2020
     end_yr = int(to_year) if to_year else 2026
 
-    # Select papers within the date range
-    scoped_papers = [p for p in RESEARCH_PAPERS if start_yr <= p.get("year", 0) <= end_yr]
+    scoped_papers = [dict(p) for p in RESEARCH_PAPERS if start_yr <= p.get("year", 0) <= end_yr]
+    if not scoped_papers:
+        return []
 
-    # Generate synthetic papers if the query range covers years without static entries
-    existing_years = {p["year"] for p in scoped_papers}
-    for yr in range(start_yr, end_yr + 1):
-        if yr not in existing_years:
-            scoped_papers.append({
-                "id": f"p-{yr}-dyn",
-                "title": f"Benchmarking and Methodologies for {query_text.title() if query_text else 'Academic Intelligence'}",
-                "authors": "Dr. Sarah Chen, Michael Vance",
-                "journal": "ACM Transactions on Intelligent Systems",
-                "year": yr,
-                "citations": max(15, (2027 - yr) * 22),
-                "abstract": f"A comprehensive evaluation investigating algorithmic bounds and machine learning architectures applied to {query_text} during {yr}."
-            })
+    if not query_text or not query_text.strip():
+        scoped_papers.sort(key=lambda x: x.get("year", 0), reverse=True)
+        for p in scoped_papers:
+            p["similarityScore"] = 0.0
+        return scoped_papers
 
-    # Sort descending by year
-    scoped_papers.sort(key=lambda x: x.get("year", 0), reverse=True)
+    corpus_texts = [
+        f"{p.get('title', '')} {p.get('title', '')} {p.get('abstract', '')}"
+        for p in scoped_papers
+    ]
+    raw_scores = _hybrid_score(query_text, corpus_texts)
 
-    # Assign calculated similarity scores
-    for idx, paper in enumerate(scoped_papers):
-        paper["similarityScore"] = round(max(55.0, 96.5 - idx * 4.0), 1)
+    for i, paper in enumerate(scoped_papers):
+        paper["similarityScore"] = round(float(raw_scores[i]) * 100, 1)
 
+    # Sort by relevance first, then recency
+    scoped_papers.sort(key=lambda x: (x["similarityScore"], x.get("year", 0)), reverse=True)
     return scoped_papers
+
+def summarize_research_paper(text, title="", num_sentences=3):
+    """
+    Lightweight extractive summarizer tailored for research paper abstracts
+    and full-text excerpts. Zero heavy ML model downloads required.
+    """
+    if not text or not text.strip():
+        return {
+            "summary": "",
+            "key_points": [],
+            "keywords": [],
+            "compression_ratio": 0.0
+        }
+
+    # Split into sentences cleanly
+    raw_sentences = [
+        s.strip()
+        for s in re.split(r'(?<=[.!?])\s+', text.strip())
+        if len(s.strip()) > 20
+    ]
+
+    if not raw_sentences:
+        return {
+            "summary": text.strip(),
+            "key_points": [text.strip()],
+            "keywords": extract_keywords(text)[:6],
+            "compression_ratio": 100.0
+        }
+
+    # If the text is already short, return it directly
+    if len(raw_sentences) <= num_sentences:
+        return {
+            "summary": " ".join(raw_sentences),
+            "key_points": raw_sentences,
+            "keywords": extract_keywords(text)[:6],
+            "compression_ratio": 100.0
+        }
+
+    # Build normalized word frequencies
+    words = extract_keywords(text)
+    freq = {}
+    for w in words:
+        freq[w] = freq.get(w, 0) + 1
+    max_freq = max(freq.values()) if freq else 1
+    for w in freq:
+        freq[w] /= max_freq
+
+    # Boost words that also appear in the paper title
+    title_words = set(extract_keywords(title))
+    total_sents = len(raw_sentences)
+
+    scored = []
+    for idx, sent in enumerate(raw_sentences):
+        sent_words = extract_keywords(sent)
+        if not sent_words:
+            continue
+
+        # Base TF score
+        score = sum(freq.get(w, 0) for w in sent_words) / (len(sent_words) ** 0.7)
+
+        # Boost title overlap
+        if title_words:
+            overlap = len(set(sent_words) & title_words)
+            score += overlap * 0.25
+
+        # Slight boost for opening (problem statement) and closing (findings/conclusion)
+        if idx == 0:
+            score += 0.35
+        elif idx == total_sents - 1:
+            score += 0.20
+
+        scored.append((idx, sent, score))
+
+    # Pick top sentences, then restore original reading order
+    top_scored = sorted(scored, key=lambda x: x[2], reverse=True)[:num_sentences]
+    top_ordered = sorted(top_scored, key=lambda x: x[0])
+
+    summary_text = " ".join(s[1] for s in top_ordered)
+    key_points = [s[1] for s in top_ordered]
+
+    top_keywords = [
+        w for w, _ in sorted(freq.items(), key=lambda item: item[1], reverse=True)[:6]
+    ]
+
+    orig_words = max(1, len(text.split()))
+    sum_words = len(summary_text.split())
+    compression = round((sum_words / orig_words) * 100, 1)
+
+    return {
+        "summary": summary_text,
+        "key_points": key_points,
+        "keywords": top_keywords,
+        "compression_ratio": compression
+    }
