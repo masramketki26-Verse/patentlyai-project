@@ -36,20 +36,22 @@ def get_papers():
         return '', 200
 
     current_year = datetime.now().year
+    default_from_year = current_year - 10
+
     if request.method == 'POST':
         data = request.get_json() or {}
         query = data.get('query', '')
-        from_year = data.get('from_year', 2015)
+        from_year = data.get('from_year', default_from_year)
         to_year = data.get('to_year', current_year)
     else:
         query = request.args.get('query', '')
-        from_year = request.args.get('from_year', 2015)
+        from_year = request.args.get('from_year', default_from_year)
         to_year = request.args.get('to_year', current_year)
 
     try:
         from_year = int(from_year)
     except (TypeError, ValueError):
-        from_year = 2015
+        from_year = default_from_year
 
     try:
         to_year = int(to_year)
@@ -71,20 +73,37 @@ def scan_plagiarism():
         return '', 200
 
     data = request.get_json() or {}
-    text = data.get('text', '')
-    word_count = len(text.split())
+    text = data.get('text', '').strip()
 
-    score = round(min(38.5, max(8.2, (word_count % 35) + 6.4)), 1)
-    verdict = "Low Plagiarism Risk" if score < 25 else "Moderate Plagiarism Overlap"
+    if not text:
+        return jsonify({
+            "status": "error",
+            "error": "Please provide text to scan for overlap."
+        }), 400
+
+    matches = compute_similarity(text, top_k=3)
+    top_score = matches[0]["score"] if matches else 0.0
+
+    if top_score >= 65:
+        verdict = "High Plagiarism Risk"
+    elif top_score >= 35:
+        verdict = "Moderate Overlap Detected"
+    else:
+        verdict = "Low Plagiarism Risk"
+
+    matching_sources = [
+        {
+            "source": f"{m['patent_id']}: {m['title']}",
+            "similarity": f"{m['score']}%"
+        }
+        for m in matches
+    ]
 
     return jsonify({
         "status": "success",
-        "similarityScore": score,
+        "similarityScore": top_score,
         "verdict": verdict,
-        "matchingSources": [
-            {"source": "ACM Digital Library: Technical Research Corpus", "similarity": f"{round(score * 0.65, 1)}%"},
-            {"source": "ArXiv Pre-Print Machine Learning Repository", "similarity": f"{round(score * 0.35, 1)}%"}
-        ]
+        "matchingSources": matching_sources
     })
 
 

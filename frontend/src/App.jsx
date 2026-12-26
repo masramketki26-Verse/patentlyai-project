@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Search, Shield, FileText, Bookmark, History, CheckCircle, 
+  Search, Shield, FileText, Bookmark, CheckCircle, 
   AlertTriangle, ExternalLink, Sparkles, 
   RefreshCw, Layers, Download, Eye, X, User, LogOut
 } from 'lucide-react';
@@ -125,6 +125,8 @@ const PRIOR_ART_CATALOG = [
 ];
 
 export default function App() {
+  const currentYear = new Date().getFullYear();
+
   const [activeTab, setActiveTab] = useState('home');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState('login');
@@ -142,10 +144,10 @@ export default function App() {
   const [analyzedSummary, setAnalyzedSummary] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Paper Finder State (defaults to 2015 through current year; real OpenAlex results only)
+  // Paper Finder State (rolling past 10 years; real OpenAlex results only)
   const [paperQuery, setPaperQuery] = useState('');
-  const [fromYear, setFromYear] = useState('2015');
-  const [toYear, setToYear] = useState(new Date().getFullYear().toString());
+  const [fromYear, setFromYear] = useState((currentYear - 10).toString());
+  const [toYear, setToYear] = useState(currentYear.toString());
   const [isSearchingPapers, setIsSearchingPapers] = useState(false);
   const [paperError, setPaperError] = useState('');
   const [selectedAbstractPaper, setSelectedAbstractPaper] = useState(null);
@@ -213,6 +215,7 @@ export default function App() {
     if (history) { try { setSearchHistory(JSON.parse(history)); } catch (e) {} }
   }, []);
 
+  // Auth Handler — no silent fake login on failure
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -228,8 +231,8 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: authEmail.trim(), password: authPassword.trim() })
       });
+      const data = await response.json().catch(() => ({}));
       if (response.ok) {
-        const data = await response.json();
         const userObj = data.user || { email: authEmail.trim() };
         setCurrentUser(userObj);
         localStorage.setItem('patently_user', JSON.stringify(userObj));
@@ -237,15 +240,10 @@ export default function App() {
         setAuthEmail('');
         setAuthPassword('');
       } else {
-        throw new Error('Fallback auth');
+        setAuthError(data.error || 'Authentication failed. Please check your credentials or backend routes.');
       }
     } catch (err) {
-      const userObj = { email: authEmail.trim(), username: authEmail.trim().split('@')[0] };
-      setCurrentUser(userObj);
-      localStorage.setItem('patently_user', JSON.stringify(userObj));
-      setAuthModalOpen(false);
-      setAuthEmail('');
-      setAuthPassword('');
+      setAuthError('Auth service is unavailable on the backend right now.');
     } finally {
       setAuthLoading(false);
     }
@@ -348,7 +346,7 @@ export default function App() {
     localStorage.setItem('patently_history', JSON.stringify(updatedHistory));
   };
 
-  // Live Academic Paper Search via Backend (OpenAlex API, 2015–present default)
+  // Live Academic Paper Search via Backend (OpenAlex API, rolling past 10 years default)
   const handleSearchPapers = async (e) => {
     e.preventDefault();
     if (!paperQuery.trim()) return;
@@ -356,8 +354,9 @@ export default function App() {
     setIsSearchingPapers(true);
     setPaperError('');
 
-    const startYr = parseInt(fromYear, 10) || 2015;
-    const endYr = parseInt(toYear, 10) || new Date().getFullYear();
+    const currentYr = new Date().getFullYear();
+    const startYr = parseInt(fromYear, 10) || (currentYr - 10);
+    const endYr = parseInt(toYear, 10) || currentYr;
 
     try {
       const response = await fetch(`${API_BASE}/papers`, {
@@ -401,7 +400,7 @@ export default function App() {
     }
   };
 
-  // Dynamic N-Gram & Keyword Plagiarism Scanner
+  // Real Cosine Similarity Plagiarism Scanner (calls backend /api/plagiarism)
   const handleScanPlagiarism = async (e) => {
     e.preventDefault();
     if (!plagText.trim()) return;
@@ -756,7 +755,7 @@ export default function App() {
           <div className="space-y-6">
             <div>
               <h1 className="text-3xl font-extrabold text-white tracking-tight">Academic Papers & Abstract Inspector</h1>
-              <p className="mt-1 text-sm text-slate-400">Discover real published research from OpenAlex across your specified year range.</p>
+              <p className="mt-1 text-sm text-slate-400">Discover real published research from OpenAlex across the past 10 years or any custom range.</p>
             </div>
 
             <form onSubmit={handleSearchPapers} className="flex flex-col md:flex-row items-center gap-3">
@@ -774,9 +773,9 @@ export default function App() {
               <div className="flex items-center gap-2 w-full md:w-auto">
                 <div className="flex items-center gap-1.5 bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2">
                   <span className="text-xs text-slate-400 font-medium">From</span>
-                  <input type="number" min="1990" max={new Date().getFullYear()} value={fromYear} onChange={(e) => setFromYear(e.target.value)} className="w-16 bg-transparent text-sm text-slate-100 text-center focus:outline-none" />
+                  <input type="number" min="1990" max={currentYear} value={fromYear} onChange={(e) => setFromYear(e.target.value)} className="w-16 bg-transparent text-sm text-slate-100 text-center focus:outline-none" />
                   <span className="text-xs text-slate-400 font-medium">To</span>
-                  <input type="number" min="1990" max={new Date().getFullYear()} value={toYear} onChange={(e) => setToYear(e.target.value)} className="w-16 bg-transparent text-sm text-slate-100 text-center focus:outline-none" />
+                  <input type="number" min="1990" max={currentYear} value={toYear} onChange={(e) => setToYear(e.target.value)} className="w-16 bg-transparent text-sm text-slate-100 text-center focus:outline-none" />
                 </div>
 
                 <button type="submit" disabled={isSearchingPapers} className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-sm flex items-center gap-1.5">
