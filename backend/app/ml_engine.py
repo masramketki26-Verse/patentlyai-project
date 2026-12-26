@@ -2,6 +2,7 @@ import json
 import re
 import urllib.parse
 import urllib.request
+from datetime import datetime
 import numpy as np
 
 # Multi-domain prior-art database (Keep/expand your existing entries here)
@@ -72,73 +73,6 @@ PATENT_CORPUS = [
         "abstract": "Unmanned aerial vehicle platform performing autonomous flight over crops, capturing hyperspectral image sets and executing localized chemical spraying.",
         "assignee": "AgriTech Automation Corp",
         "filing_date": "2021-10-13"
-    }
-]
-
-# Local fallback demo papers (used only if OpenAlex API is unreachable)
-RESEARCH_PAPERS = [
-    {
-        "id": "p-2026-1",
-        "title": "Foundation Transformer Models for Predicting Student Performance Trajectories",
-        "authors": "Dr. Maria Santos, Alex Vance, Julian K.",
-        "journal": "IEEE Transactions on Learning Technologies",
-        "year": 2026,
-        "citations": 18,
-        "abstract": "A longitudinal evaluation of predictive classification algorithms and deep self-attention architectures trained on modern educational data repositories to forecast student academic performance and graduation outcomes."
-    },
-    {
-        "id": "p-2025-1",
-        "title": "Predictive Feature Selection in Learning Management Telemetry for Student Retention",
-        "authors": "Elena Rostova, Dr. Julian Chen",
-        "journal": "ACM Conference on Computer-Supported Learning",
-        "year": 2025,
-        "citations": 54,
-        "abstract": "This paper examines continuous formative metrics, engagement frequency, and automated early intervention models deployed across universities to mitigate dropout hazards."
-    },
-    {
-        "id": "p-2024-1",
-        "title": "Multimodal Student Performance Analytics via Tabular Deep Learning Pipelines",
-        "authors": "Marcus Sterling, H. Tanaka",
-        "journal": "Journal of Educational Data Mining",
-        "year": 2024,
-        "citations": 86,
-        "abstract": "We present an end-to-end framework integrating continuous grading records, LMS interaction logs, and demographic parity constraints into calibrated neural classifiers."
-    },
-    {
-        "id": "p-2023-1",
-        "title": "Empirical Benchmark of Supervised Machine Learning for Higher Education Outcomes",
-        "authors": "David O. Adeleke, Sarah Jenkins",
-        "journal": "Computers & Education: Artificial Intelligence",
-        "year": 2023,
-        "citations": 110,
-        "abstract": "A comparative benchmark study evaluating preprocessing routines, missing data imputation, and Gradient Boosted Trees for predicting undergraduate semester retention."
-    },
-    {
-        "id": "p-2022-1",
-        "title": "Explainable AI Decision Support Frameworks for Academic Early Warning Systems",
-        "authors": "Rachel Green, Dr. Kenneth Miller",
-        "journal": "Springer Lecture Notes in Artificial Intelligence",
-        "year": 2022,
-        "citations": 135,
-        "abstract": "Applying SHAP and LIME interpretability techniques to complex student outcome prediction models to assist university academic advisers in timely interventions."
-    },
-    {
-        "id": "p-2021-1",
-        "title": "Time-Series Modeling of Formative Assessment Logs for Performance Prediction",
-        "authors": "Carlos Mendez, Liam Thorne",
-        "journal": "IEEE Transactions on Education",
-        "year": 2021,
-        "citations": 168,
-        "abstract": "Analyzing sequential submissions and forum participation trajectories over 16-week courses to forecast final assessment scores prior to midterms."
-    },
-    {
-        "id": "p-2020-1",
-        "title": "Foundational Approaches to Machine Learning in Student Attrition Modeling",
-        "authors": "Priya K. Patel, Dr. Ronald Weiser",
-        "journal": "ACM Transactions on Intelligent Systems",
-        "year": 2020,
-        "citations": 215,
-        "abstract": "A baseline investigation exploring classical classification algorithms, regularization strategies, and survey features for predicting college freshman persistence."
     }
 ]
 
@@ -280,14 +214,17 @@ def _reconstruct_abstract(inverted_index):
     return " ".join(word_positions[i] for i in sorted(word_positions.keys()))
 
 
-def fetch_openalex_papers(query_text, from_year=2020, to_year=2026, per_page=10):
+def fetch_openalex_papers(query_text, from_year=2015, to_year=None, per_page=25):
     """Fetches real published research papers from the free OpenAlex REST API."""
     if not query_text or not query_text.strip():
         return []
 
+    end_year = int(to_year) if to_year else datetime.now().year
+    start_year = int(from_year) if from_year else 2015
+
     params = {
         "search": query_text.strip(),
-        "filter": f"publication_year:{int(from_year)}-{int(to_year)}",
+        "filter": f"publication_year:{start_year}-{end_year}",
         "per-page": per_page,
         "sort": "relevance_score:desc"
     }
@@ -298,9 +235,10 @@ def fetch_openalex_papers(query_text, from_year=2020, to_year=2026, per_page=10)
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=8) as response:
+        with urllib.request.urlopen(req, timeout=12) as response:
             data = json.loads(response.read().decode("utf-8"))
-    except Exception:
+    except Exception as e:
+        print(f"OpenAlex API error: {e}")
         return []
 
     papers = []
@@ -328,7 +266,7 @@ def fetch_openalex_papers(query_text, from_year=2020, to_year=2026, per_page=10)
             "title": title,
             "authors": authors_str,
             "journal": journal,
-            "year": item.get("publication_year", from_year),
+            "year": item.get("publication_year", start_year),
             "citations": item.get("cited_by_count", 0),
             "abstract": abstract,
             "url": item.get("doi") or item.get("id", "")
@@ -337,22 +275,17 @@ def fetch_openalex_papers(query_text, from_year=2020, to_year=2026, per_page=10)
     return papers
 
 
-def search_academic_papers(query_text, from_year=2020, to_year=2026):
+def search_academic_papers(query_text, from_year=2015, to_year=None):
     """
-    Fetches real research papers from OpenAlex between from_year and to_year,
-    then ranks them using TF-IDF (+ optional Sentence-BERT) similarity.
-    Falls back to local demo RESEARCH_PAPERS only if OpenAlex is unreachable.
+    Fetches ONLY real published research papers from OpenAlex between from_year
+    and to_year (defaults to 2015 through the current year), then ranks them
+    using TF-IDF (+ optional Sentence-BERT) similarity.
+    Returns [] if OpenAlex is unreachable or finds no matching works.
     """
-    start_yr = int(from_year) if from_year else 2020
-    end_yr = int(to_year) if to_year else 2026
+    start_yr = int(from_year) if from_year else 2015
+    end_yr = int(to_year) if to_year else datetime.now().year
 
-    scoped_papers = fetch_openalex_papers(query_text, start_yr, end_yr, per_page=10)
-
-    # Fallback to local sample dataset if offline or API returned nothing
-    if not scoped_papers:
-        scoped_papers = [
-            dict(p) for p in RESEARCH_PAPERS if start_yr <= p.get("year", 0) <= end_yr
-        ]
+    scoped_papers = fetch_openalex_papers(query_text, start_yr, end_yr, per_page=25)
 
     if not scoped_papers:
         return []

@@ -142,13 +142,14 @@ export default function App() {
   const [analyzedSummary, setAnalyzedSummary] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Paper Finder State
+  // Paper Finder State (defaults to 2015 through current year; real OpenAlex results only)
   const [paperQuery, setPaperQuery] = useState('');
-  const [fromYear, setFromYear] = useState('2019');
+  const [fromYear, setFromYear] = useState('2015');
   const [toYear, setToYear] = useState(new Date().getFullYear().toString());
   const [isSearchingPapers, setIsSearchingPapers] = useState(false);
   const [paperError, setPaperError] = useState('');
   const [selectedAbstractPaper, setSelectedAbstractPaper] = useState(null);
+  const [papers, setPapers] = useState([]);
 
   const [summaries, setSummaries] = useState({});
   const [summarizingId, setSummarizingId] = useState(null);
@@ -175,39 +176,6 @@ export default function App() {
       setSummarizingId(null);
     }
   };
-
-  const [papers, setPapers] = useState([
-    {
-      id: 'p-2026',
-      title: 'Foundation Transformer Models for Predicting Student Performance Trajectories',
-      authors: 'Dr. Maria Santos, Alex Vance, Julian K.',
-      journal: 'IEEE Transactions on Learning Technologies',
-      year: 2026,
-      citations: 18,
-      similarityScore: 97.2,
-      abstract: 'A longitudinal evaluation of predictive classification algorithms and deep self-attention architectures trained on modern educational data repositories to forecast student academic performance and graduation outcomes.'
-    },
-    {
-      id: 'p-2025',
-      title: 'Predictive Feature Selection in Learning Management Telemetry for Student Retention',
-      authors: 'Elena Rostova, Dr. Julian Chen',
-      journal: 'ACM Conference on Computer-Supported Learning',
-      year: 2025,
-      citations: 54,
-      similarityScore: 92.8,
-      abstract: 'This paper examines continuous formative metrics, engagement frequency, and automated early intervention models deployed across universities to mitigate dropout hazards.'
-    },
-    {
-      id: 'p-2024',
-      title: 'Multimodal Student Performance Analytics via Tabular Deep Learning Pipelines',
-      authors: 'Marcus Sterling, H. Tanaka',
-      journal: 'Journal of Educational Data Mining',
-      year: 2024,
-      citations: 86,
-      similarityScore: 88.4,
-      abstract: 'We present an end-to-end framework integrating continuous grading records, LMS interaction logs, and demographic parity constraints into calibrated neural classifiers.'
-    }
-  ]);
 
   // Plagiarism Scanner State
   const [plagText, setPlagText] = useState('');
@@ -380,7 +348,7 @@ export default function App() {
     localStorage.setItem('patently_history', JSON.stringify(updatedHistory));
   };
 
-  // Live Academic Paper Search via Backend (OpenAlex API)
+  // Live Academic Paper Search via Backend (OpenAlex API, 2015–present default)
   const handleSearchPapers = async (e) => {
     e.preventDefault();
     if (!paperQuery.trim()) return;
@@ -388,7 +356,7 @@ export default function App() {
     setIsSearchingPapers(true);
     setPaperError('');
 
-    const startYr = parseInt(fromYear, 10) || 2019;
+    const startYr = parseInt(fromYear, 10) || 2015;
     const endYr = parseInt(toYear, 10) || new Date().getFullYear();
 
     try {
@@ -411,7 +379,7 @@ export default function App() {
       setPapers(fetchedPapers);
 
       if (fetchedPapers.length === 0) {
-        setPaperError('No matching papers found for that query and year range.');
+        setPaperError(`No real published papers found for "${paperQuery.trim()}" between ${startYr} and ${endYr}.`);
       }
 
       const newEntry = {
@@ -788,7 +756,7 @@ export default function App() {
           <div className="space-y-6">
             <div>
               <h1 className="text-3xl font-extrabold text-white tracking-tight">Academic Papers & Abstract Inspector</h1>
-              <p className="mt-1 text-sm text-slate-400">Discover published research across your specified year range with similarity scoring.</p>
+              <p className="mt-1 text-sm text-slate-400">Discover real published research from OpenAlex across your specified year range.</p>
             </div>
 
             <form onSubmit={handleSearchPapers} className="flex flex-col md:flex-row items-center gap-3">
@@ -812,7 +780,8 @@ export default function App() {
                 </div>
 
                 <button type="submit" disabled={isSearchingPapers} className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-sm flex items-center gap-1.5">
-                  <Search className="w-4 h-4" /> Search
+                  {isSearchingPapers ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                  {isSearchingPapers ? 'Searching...' : 'Search'}
                 </button>
               </div>
             </form>
@@ -829,6 +798,12 @@ export default function App() {
                 <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Found {papers.length} Publications ({fromYear} – {toYear})</span>
                 <span className="text-xs text-indigo-400 font-medium">Ranked by Cosine Similarity</span>
               </div>
+
+              {papers.length === 0 && !isSearchingPapers && !paperError && (
+                <div className="text-center py-12 border border-dashed border-slate-800 rounded-2xl text-slate-400 text-sm">
+                  Search a topic above to fetch real published papers from OpenAlex ({fromYear} – {toYear}).
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-4">
                 {papers.map((paper, idx) => {
@@ -880,7 +855,7 @@ export default function App() {
                       <div className="mt-4 pt-3 border-t border-slate-800/60 flex items-center justify-between text-xs">
                         <span className="text-slate-400">Citations: <strong className="text-white">{paper.citations}</strong></span>
                         <a href={scholarUrl} target="_blank" rel="noopener noreferrer" className="text-cyan-400 hover:text-cyan-300 font-medium">
-                          Read on Google Scholar &rarr;
+                          {paper.url ? 'Open Full Paper' : 'Read on Google Scholar'} &rarr;
                         </a>
                       </div>
                     </div>

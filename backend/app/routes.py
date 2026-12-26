@@ -1,3 +1,4 @@
+from datetime import datetime
 from flask import Blueprint, request, jsonify
 from flask_cors import CORS
 from app.ml_engine import (
@@ -9,8 +10,12 @@ from app.ml_engine import (
 api_bp = Blueprint('api', __name__)
 CORS(api_bp, resources={r"/*": {"origins": "*"}})
 
-@api_bp.route('/similarity', methods=['POST'])
+
+@api_bp.route('/similarity', methods=['POST', 'OPTIONS'])
 def check_similarity():
+    if request.method == 'OPTIONS':
+        return '', 200
+
     data = request.get_json() or {}
     title = data.get('title', '')
     desc = data.get('description', '')
@@ -25,11 +30,31 @@ def check_similarity():
     })
 
 
-@api_bp.route('/papers', methods=['GET'])
+@api_bp.route('/papers', methods=['GET', 'POST', 'OPTIONS'])
 def get_papers():
-    query = request.args.get('query', '')
-    from_year = request.args.get('from_year', 2020)
-    to_year = request.args.get('to_year', 2026)
+    if request.method == 'OPTIONS':
+        return '', 200
+
+    current_year = datetime.now().year
+    if request.method == 'POST':
+        data = request.get_json() or {}
+        query = data.get('query', '')
+        from_year = data.get('from_year', 2015)
+        to_year = data.get('to_year', current_year)
+    else:
+        query = request.args.get('query', '')
+        from_year = request.args.get('from_year', 2015)
+        to_year = request.args.get('to_year', current_year)
+
+    try:
+        from_year = int(from_year)
+    except (TypeError, ValueError):
+        from_year = 2015
+
+    try:
+        to_year = int(to_year)
+    except (TypeError, ValueError):
+        to_year = current_year
 
     papers = search_academic_papers(query, from_year=from_year, to_year=to_year)
     return jsonify({
@@ -40,8 +65,11 @@ def get_papers():
     })
 
 
-@api_bp.route('/plagiarism', methods=['POST'])
+@api_bp.route('/plagiarism', methods=['POST', 'OPTIONS'])
 def scan_plagiarism():
+    if request.method == 'OPTIONS':
+        return '', 200
+
     data = request.get_json() or {}
     text = data.get('text', '')
     word_count = len(text.split())
