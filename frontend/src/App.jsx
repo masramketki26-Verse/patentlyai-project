@@ -5,7 +5,9 @@ import {
   RefreshCw, Layers, Download, Eye, X, User, LogOut
 } from 'lucide-react';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000/api';
+// Automatically sanitize VITE_API_URL (removes any accidental brackets/whitespace/trailing slash)
+const rawApiBase = import.meta.env.VITE_API_URL || 'https://patentlyai-project.onrender.com/api';
+const API_BASE = rawApiBase.replace(/[\[\]\s]/g, '').replace(/\/+$/, '');
 
 // Expanded Multi-Domain Prior-Art Catalog (3+ patents per domain for accurate domain filtering)
 const PRIOR_ART_CATALOG = [
@@ -346,7 +348,7 @@ export default function App() {
     localStorage.setItem('patently_history', JSON.stringify(updatedHistory));
   };
 
-  // Live Academic Paper Search via Backend (OpenAlex API, rolling past 10 years default)
+  // Live Academic Paper Search via Backend GET (no CORS preflight; OpenAlex API, rolling past 10 years)
   const handleSearchPapers = async (e) => {
     e.preventDefault();
     if (!paperQuery.trim()) return;
@@ -359,15 +361,13 @@ export default function App() {
     const endYr = parseInt(toYear, 10) || currentYr;
 
     try {
-      const response = await fetch(`${API_BASE}/papers`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: paperQuery.trim(),
-          from_year: startYr,
-          to_year: endYr
-        })
+      const params = new URLSearchParams({
+        query: paperQuery.trim(),
+        from_year: String(startYr),
+        to_year: String(endYr),
       });
+
+      const response = await fetch(`${API_BASE}/papers?${params.toString()}`);
 
       if (!response.ok) {
         throw new Error(`Server responded with status ${response.status}`);
