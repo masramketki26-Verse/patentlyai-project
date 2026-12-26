@@ -1,4 +1,7 @@
+import json
 import re
+import urllib.parse
+import urllib.request
 import numpy as np
 
 # Multi-domain prior-art database (Keep/expand your existing entries here)
@@ -72,6 +75,7 @@ PATENT_CORPUS = [
     }
 ]
 
+# Local fallback demo papers (used only if OpenAlex API is unreachable)
 RESEARCH_PAPERS = [
     {
         "id": "p-2026-1",
@@ -264,15 +268,92 @@ def compute_similarity(query_text, custom_corpus=None, top_k=5):
     return results
 
 
+def _reconstruct_abstract(inverted_index):
+    """Converts OpenAlex abstract_inverted_index into plain readable text."""
+    if not inverted_index or not isinstance(inverted_index, dict):
+        return ""
+    word_positions = {}
+    for word, positions in inverted_index.items():
+        if isinstance(positions, list):
+            for pos in positions:
+                word_positions[pos] = word
+    return " ".join(word_positions[i] for i in sorted(word_positions.keys()))
+
+
+def fetch_openalex_papers(query_text, from_year=2020, to_year=2026, per_page=10):
+    """Fetches real published research papers from the free OpenAlex REST API."""
+    if not query_text or not query_text.strip():
+        return []
+
+    params = {
+        "search": query_text.strip(),
+        "filter": f"publication_year:{int(from_year)}-{int(to_year)}",
+        "per-page": per_page,
+        "sort": "relevance_score:desc"
+    }
+    url = f"https://api.openalex.org/works?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "PatentlyAI-Research-Tool/1.0"}
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=8) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except Exception:
+        return []
+
+    papers = []
+    for idx, item in enumerate(data.get("results", [])):
+        title = item.get("title") or "Untitled Research Paper"
+        authors_list = [
+            a.get("author", {}).get("display_name", "")
+            for a in (item.get("authorships") or [])[:4]
+            if a.get("author", {}).get("display_name")
+        ]
+        authors_str = ", ".join(authors_list) if authors_list else "Unknown Authors"
+
+        primary_loc = item.get("primary_location") or {}
+        source = primary_loc.get("source") or {}
+        journal = source.get("display_name") or "Academic Publication"
+
+        abstract = _reconstruct_abstract(item.get("abstract_inverted_index"))
+        if not abstract:
+            abstract = f"Published work titled '{title}' indexed in OpenAlex."
+
+        paper_id = (item.get("id") or "").split("/")[-1] or f"oa-{idx}"
+
+        papers.append({
+            "id": paper_id,
+            "title": title,
+            "authors": authors_str,
+            "journal": journal,
+            "year": item.get("publication_year", from_year),
+            "citations": item.get("cited_by_count", 0),
+            "abstract": abstract,
+            "url": item.get("doi") or item.get("id", "")
+        })
+
+    return papers
+
+
 def search_academic_papers(query_text, from_year=2020, to_year=2026):
     """
-    Filters real papers between from_year and to_year, then ranks them
-    by actual semantic + TF-IDF relevance to query_text.
+    Fetches real research papers from OpenAlex between from_year and to_year,
+    then ranks them using TF-IDF (+ optional Sentence-BERT) similarity.
+    Falls back to local demo RESEARCH_PAPERS only if OpenAlex is unreachable.
     """
     start_yr = int(from_year) if from_year else 2020
     end_yr = int(to_year) if to_year else 2026
 
-    scoped_papers = [dict(p) for p in RESEARCH_PAPERS if start_yr <= p.get("year", 0) <= end_yr]
+    scoped_papers = fetch_openalex_papers(query_text, start_yr, end_yr, per_page=10)
+
+    # Fallback to local sample dataset if offline or API returned nothing
+    if not scoped_papers:
+        scoped_papers = [
+            dict(p) for p in RESEARCH_PAPERS if start_yr <= p.get("year", 0) <= end_yr
+        ]
+
     if not scoped_papers:
         return []
 
@@ -294,6 +375,7 @@ def search_academic_papers(query_text, from_year=2020, to_year=2026):
     # Sort by relevance first, then recency
     scoped_papers.sort(key=lambda x: (x["similarityScore"], x.get("year", 0)), reverse=True)
     return scoped_papers
+
 
 def summarize_research_paper(text, title="", num_sentences=3):
     """
