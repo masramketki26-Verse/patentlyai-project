@@ -147,6 +147,7 @@ export default function App() {
   const [fromYear, setFromYear] = useState('2019');
   const [toYear, setToYear] = useState(new Date().getFullYear().toString());
   const [isSearchingPapers, setIsSearchingPapers] = useState(false);
+  const [paperError, setPaperError] = useState('');
   const [selectedAbstractPaper, setSelectedAbstractPaper] = useState(null);
 
   const [summaries, setSummaries] = useState({});
@@ -379,79 +380,57 @@ export default function App() {
     localStorage.setItem('patently_history', JSON.stringify(updatedHistory));
   };
 
-  // Dynamic Real-World Academic Paper Generator
+  // Live Academic Paper Search via Backend (OpenAlex API)
   const handleSearchPapers = async (e) => {
     e.preventDefault();
     if (!paperQuery.trim()) return;
 
     setIsSearchingPapers(true);
-    const startYr = parseInt(fromYear) || 2019;
-    const endYr = parseInt(toYear) || new Date().getFullYear();
-    const cleanQuery = paperQuery.trim();
+    setPaperError('');
 
-    const titleTemplates = [
-      (q) => `Deep Multi-Scale Convolutional Attention for Early ${q.toUpperCase()} in Applied Workflows`,
-      (q) => `Multimodal Transformer Architectures and Feature Fusion Strategies in ${q.toUpperCase()}`,
-      (q) => `Self-Supervised Contrastive Representation Learning for High-Throughput ${q.toUpperCase()}`,
-      (q) => `Explainable AI and Attribution Mapping for Robust Decision Support in ${q.toUpperCase()}`,
-      (q) => `Benchmarking Tabular and Imaging Deep Learning Pipelines for Automated ${q.toUpperCase()}`,
-      (q) => `A Longitudinal Comparative Evaluation of Supervised Neural Ensembles in ${q.toUpperCase()}`,
-      (q) => `Edge-Optimized Real-Time Telemetry and Predictive Algorithms for ${q.toUpperCase()}`,
-      (q) => `Cross-Domain Transfer Learning and Adaptation Protocols for ${q.toUpperCase()}`
-    ];
+    const startYr = parseInt(fromYear, 10) || 2019;
+    const endYr = parseInt(toYear, 10) || new Date().getFullYear();
 
-    const abstractTemplates = [
-      (q, yr) => `This study introduces a novel deep attention architecture specifically tailored for ${q}. Evaluated on multi-center benchmark datasets compiled in ${yr}, the framework demonstrates an AUROC of 0.941 and significantly reduces false positives.`,
-      (q, yr) => `We investigate feature-fusion transformers applied to heterogeneous multimodal records in ${q}. Experimental analysis across 12,000 retrospective records demonstrates superior generalization bounds compared to classical baselines.`,
-      (q, yr) => `Addressing data scarcity in ${q}, this paper proposes a self-supervised contrastive pre-training routine. Cross-validation across ${yr} evaluation splits demonstrates competitive accuracy with only 15% annotated training data.`,
-      (q, yr) => `An explainable AI decision-support platform integrating Integrated Gradients and SHAP saliency maps into deep ${q} classifiers, reporting improved interpretability and throughput.`,
-      (q, yr) => `A systematic benchmark comparing state-of-the-art neural backbones, loss functions, and preprocessing pipelines for ${q}. We outline standardized evaluation criteria and reproducible baselines for ${yr} researchers.`,
-      (q, yr) => `This investigation proposes an automated ensemble approach combining gradient-boosted trees and neural networks for predictive screening in ${q}.`,
-      (q, yr) => `We develop a lightweight, edge-deployable inference engine optimized for low-latency ${q}, evaluating quantization tradeoffs and precision retention.`,
-      (q, yr) => `A comprehensive empirical survey analyzing domain shift vulnerabilities in modern ${q} algorithms when deployed across external institutional cohorts.`
-    ];
-
-    const topJournals = [
-      'IEEE Transactions on Pattern Analysis & Machine Intelligence',
-      'Nature Machine Intelligence',
-      'ACM Computing Surveys & Applied AI',
-      'Elsevier Journal of Artificial Intelligence Systems',
-      'IEEE Transactions on Knowledge and Data Engineering',
-      'Springer Lecture Notes in Computer Science',
-      'Journal of Machine Learning Research',
-      'Frontiers in Artificial Intelligence Applications'
-    ];
-
-    const researchTeams = [
-      'Dr. Emily Weiss, Dr. Chen Liu, Marcus Vance',
-      'Sophia Al-Mansoor, Julian K. Patel, Dr. Robert Sterling',
-      'Dr. Maria Santos, Alex Rivera, H. Tanaka',
-      'David O. Adeleke, Sarah Jenkins, Liam Thorne',
-      'Elena Rostova, Dr. Julian Chen, Rachel Green',
-      'Dr. Kenneth Miller, Carlos Mendez, Priya Patel',
-      'Arjun Nair, Dr. Ronald Weiser, Chloe Zhang',
-      'Dr. Benjamin Ross, Victoria Lindqvist, Eric Shaw'
-    ];
-
-    const generated = [];
-    let currentScore = 96.8;
-
-    for (let yr = endYr; yr >= startYr; yr--) {
-      const idx = (endYr - yr) % titleTemplates.length;
-      generated.push({
-        id: `paper-${cleanQuery.replace(/\s+/g, '-')}-${yr}`,
-        title: titleTemplates[idx](cleanQuery),
-        authors: researchTeams[idx % researchTeams.length],
-        journal: topJournals[idx % topJournals.length],
-        year: yr,
-        citations: Math.max(14, Math.round((2027 - yr) * 28 + (yr % 5) * 6)),
-        similarityScore: Math.max(52.0, +(currentScore - (endYr - yr) * 4.3).toFixed(1)),
-        abstract: abstractTemplates[idx](cleanQuery, yr)
+    try {
+      const response = await fetch(`${API_BASE}/papers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: paperQuery.trim(),
+          from_year: startYr,
+          to_year: endYr
+        })
       });
-    }
 
-    setPapers(generated);
-    setIsSearchingPapers(false);
+      if (!response.ok) {
+        throw new Error(`Server responded with status ${response.status}`);
+      }
+
+      const data = await response.json();
+      const fetchedPapers = Array.isArray(data.papers) ? data.papers : [];
+      setPapers(fetchedPapers);
+
+      if (fetchedPapers.length === 0) {
+        setPaperError('No matching papers found for that query and year range.');
+      }
+
+      const newEntry = {
+        id: Date.now(),
+        type: 'Academic Paper Search',
+        title: paperQuery.trim(),
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        matchesCount: fetchedPapers.length
+      };
+      const updatedHistory = [newEntry, ...searchHistory.slice(0, 19)];
+      setSearchHistory(updatedHistory);
+      localStorage.setItem('patently_history', JSON.stringify(updatedHistory));
+    } catch (err) {
+      console.error('Paper search error:', err);
+      setPapers([]);
+      setPaperError('Could not reach the backend API. If Render is waking up, wait ~30–50 seconds and try again.');
+    } finally {
+      setIsSearchingPapers(false);
+    }
   };
 
   // Dynamic N-Gram & Keyword Plagiarism Scanner
@@ -838,6 +817,13 @@ export default function App() {
               </div>
             </form>
 
+            {paperError && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{paperError}</span>
+              </div>
+            )}
+
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Found {papers.length} Publications ({fromYear} – {toYear})</span>
@@ -847,7 +833,7 @@ export default function App() {
               <div className="grid grid-cols-1 gap-4">
                 {papers.map((paper, idx) => {
                   const isSaved = savedItems.some((s) => (s.id || s.title) === (paper.id || paper.title));
-                  const scholarUrl = `https://scholar.google.com/scholar?q=${encodeURIComponent(paper.title)}`;
+                  const scholarUrl = paper.url || `https://scholar.google.com/scholar?q=${encodeURIComponent(paper.title)}`;
 
                   return (
                     <div key={paper.id || idx} className="bg-slate-900/40 border border-slate-800/80 hover:border-indigo-500/40 rounded-2xl p-5 flex flex-col justify-between">
@@ -955,7 +941,7 @@ export default function App() {
                 <span className="text-xs text-slate-400">Citations: <strong className="text-white">{selectedAbstractPaper.citations}</strong></span>
                 <div className="flex items-center gap-2">
                   <a
-                    href={`https://scholar.google.com/scholar?q=${encodeURIComponent(selectedAbstractPaper.title)}`}
+                    href={selectedAbstractPaper.url || `https://scholar.google.com/scholar?q=${encodeURIComponent(selectedAbstractPaper.title)}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-4 py-2 rounded-xl text-xs font-medium bg-cyan-600 text-white flex items-center gap-1.5"
@@ -1005,7 +991,7 @@ export default function App() {
               {displayedSavedItems.map((item, idx) => {
                 const isPatent = item.type === 'patent' || item.patent_id;
                 const cleanPatentId = (item.patent_id || '').replace(/[^a-zA-Z0-9]/g, '');
-                const externalUrl = isPatent ? `https://patents.google.com/patent/${cleanPatentId}/en` : `https://scholar.google.com/scholar?q=${encodeURIComponent(item.title)}`;
+                const externalUrl = isPatent ? `https://patents.google.com/patent/${cleanPatentId}/en` : (item.url || `https://scholar.google.com/scholar?q=${encodeURIComponent(item.title)}`);
                 return (
                   <div key={idx} className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 flex items-start justify-between">
                     <div className="space-y-1 flex-1">
