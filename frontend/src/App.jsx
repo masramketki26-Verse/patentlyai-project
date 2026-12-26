@@ -5,9 +5,7 @@ import {
   RefreshCw, Layers, Download, Eye, X, User, LogOut
 } from 'lucide-react';
 
-// Automatically sanitize VITE_API_URL (removes any accidental brackets/whitespace/trailing slash)
-const rawApiBase = import.meta.env.VITE_API_URL || 'https://patentlyai-project.onrender.com/api';
-const API_BASE = rawApiBase.replace(/[\[\]\s]/g, '').replace(/\/+$/, '');
+const API_BASE = 'https://patentlyai-project.onrender.com/api';
 
 // Expanded Multi-Domain Prior-Art Catalog (3+ patents per domain for accurate domain filtering)
 const PRIOR_ART_CATALOG = [
