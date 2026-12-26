@@ -1,6 +1,8 @@
 from datetime import datetime
 from flask import Blueprint, request, jsonify
 from flask_cors import CORS
+from werkzeug.security import generate_password_hash, check_password_hash
+from app import db
 from app.ml_engine import (
     compute_similarity,
     search_academic_papers,
@@ -9,6 +11,78 @@ from app.ml_engine import (
 
 api_bp = Blueprint('api', __name__)
 CORS(api_bp, resources={r"/*": {"origins": "*"}})
+
+
+class UserAccount(db.Model):
+    __tablename__ = 'user_accounts'
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), unique=True, nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+@api_bp.route('/register', methods=['POST', 'OPTIONS'])
+def register():
+    if request.method == 'OPTIONS':
+        return '', 200
+
+    db.create_all()
+    data = request.get_json() or {}
+    email = (data.get('email') or '').strip().lower()
+    password = (data.get('password') or '').strip()
+
+    if not email or not password:
+        return jsonify({"status": "error", "error": "Email and password are required."}), 400
+
+    if len(password) < 6:
+        return jsonify({"status": "error", "error": "Password must be at least 6 characters."}), 400
+
+    existing = UserAccount.query.filter_by(email=email).first()
+    if existing:
+        return jsonify({"status": "error", "error": "An account with this email already exists. Please sign in."}), 409
+
+    user = UserAccount(
+        email=email,
+        password_hash=generate_password_hash(password)
+    )
+    db.session.add(user)
+    db.session.commit()
+
+    return jsonify({
+        "status": "success",
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "username": email.split('@')[0]
+        }
+    }), 201
+
+
+@api_bp.route('/login', methods=['POST', 'OPTIONS'])
+def login():
+    if request.method == 'OPTIONS':
+        return '', 200
+
+    db.create_all()
+    data = request.get_json() or {}
+    email = (data.get('email') or '').strip().lower()
+    password = (data.get('password') or '').strip()
+
+    if not email or not password:
+        return jsonify({"status": "error", "error": "Email and password are required."}), 400
+
+    user = UserAccount.query.filter_by(email=email).first()
+    if not user or not check_password_hash(user.password_hash, password):
+        return jsonify({"status": "error", "error": "Invalid email or password."}), 401
+
+    return jsonify({
+        "status": "success",
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "username": email.split('@')[0]
+        }
+    }), 200
 
 
 @api_bp.route('/similarity', methods=['POST', 'OPTIONS'])
